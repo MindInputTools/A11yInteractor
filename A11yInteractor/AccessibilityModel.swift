@@ -82,6 +82,8 @@ final class AccessibilityBrowserModel {
 
     private let maxDepth = 40
     private let maxChildrenPerNode = 500
+    private let probeColumns = 12
+    private let probeRows = 8
 
     init() {
         refreshApplications()
@@ -152,6 +154,178 @@ final class AccessibilityBrowserModel {
         statusMessage = "Loaded accessibility tree for \(appName)."
     }
 
+    func probeSelectedApplicationWindows() {
+        refreshPermissions()
+        guard accessibilityTrusted else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "Accessibility permission is required before A11YInteractor can probe other apps."
+            return
+        }
+        guard let selectedApplicationID else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "No running app is selected."
+            return
+        }
+
+        let appElement = AXUIElementCreateApplication(selectedApplicationID)
+        let windows: [AXUIElement] = copyAttribute(kAXWindowsAttribute, from: appElement) ?? []
+        let windowFrames = windows.compactMap { frame(of: $0) }
+
+        guard !windowFrames.isEmpty else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "The selected app does not expose any window frames to probe."
+            return
+        }
+
+        var probedElements: [AXUIElement] = []
+        for frame in windowFrames {
+            for point in probePoints(in: frame) {
+                var hitElement: AXUIElement?
+                let result = AXUIElementCopyElementAtPosition(appElement, Float(point.x), Float(point.y), &hitElement)
+                guard result == .success, let hitElement else { continue }
+                appendUnique([hitElement], to: &probedElements)
+            }
+        }
+
+        roots = probedElements.map { makeNode(from: $0, depth: 0) }
+        selectedNode = roots.first
+        refreshSelectionDetails()
+
+        let appName = applications.first(where: { $0.processIdentifier == selectedApplicationID })?.name ?? "selected app"
+        statusMessage = roots.isEmpty
+            ? "Probe found no accessibility elements inside \(appName)'s window frames."
+            : "Probe found \(roots.count) unique accessibility elements inside \(appName)'s window frames."
+    }
+
+    func probeFocusedElement() {
+        refreshPermissions()
+        guard accessibilityTrusted else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "Accessibility permission is required before A11YInteractor can inspect the focused element."
+            return
+        }
+
+        loadFocusedElement(expectedProcessIdentifier: nil)
+    }
+
+    private func loadFocusedElement(expectedProcessIdentifier: pid_t?) {
+        let systemElement = AXUIElementCreateSystemWide()
+        guard let focusedElement: AXUIElement = copyAttribute(kAXFocusedUIElementAttribute, from: systemElement) else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "No focused accessibility element was exposed by the system."
+            return
+        }
+
+        var focusedProcessIdentifier: pid_t = 0
+        AXUIElementGetPid(focusedElement, &focusedProcessIdentifier)
+
+        roots = [makeNode(from: focusedElement, depth: 0)]
+        selectedNode = roots.first
+        refreshSelectionDetails()
+        if let expectedProcessIdentifier, focusedProcessIdentifier != expectedProcessIdentifier {
+            let expectedAppName = applications.first(where: { $0.processIdentifier == expectedProcessIdentifier })?.name ?? "selected app"
+            let focusedAppName = applicationName(for: focusedProcessIdentifier)
+            statusMessage = "Loaded focused content from \(focusedAppName) instead of \(expectedAppName)."
+        } else if expectedProcessIdentifier == nil {
+            statusMessage = "Loaded the current system focused accessibility element."
+        } else {
+            statusMessage = "Woke the selected app and loaded its focused accessibility element."
+        }
+    }
+
+    func wakeAndProbeSelectedApplicationWindows() async {
+        refreshPermissions()
+        guard accessibilityTrusted else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "Accessibility permission is required before A11YInteractor can wake and probe other apps."
+            return
+        }
+        guard let selectedApplicationID else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "No running app is selected."
+            return
+        }
+
+        let appElement = AXUIElementCreateApplication(selectedApplicationID)
+        let windows: [AXUIElement] = copyAttribute(kAXWindowsAttribute, from: appElement) ?? []
+        guard let largestFrame = windows.compactMap({ frame(of: $0) }).max(by: { $0.width * $0.height < $1.width * $1.height }) else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "The selected app does not expose any window frames to wake."
+            return
+        }
+
+        click(at: CGPoint(x: largestFrame.midX, y: largestFrame.midY))
+        try? await Task.sleep(for: .milliseconds(700))
+        probeSelectedApplicationWindows()
+    }
+
+    func wakeAndLoadFocusedElementFromSelectedApplication() async {
+        refreshPermissions()
+        guard accessibilityTrusted else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "Accessibility permission is required before A11YInteractor can wake and inspect other apps."
+            return
+        }
+        guard let selectedApplicationID else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "No running app is selected."
+            return
+        }
+
+        let appElement = AXUIElementCreateApplication(selectedApplicationID)
+        let windows: [AXUIElement] = copyAttribute(kAXWindowsAttribute, from: appElement) ?? []
+        guard let largestFrame = windows.compactMap({ frame(of: $0) }).max(by: { $0.width * $0.height < $1.width * $1.height }) else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "The selected app does not expose any window frames to wake."
+            return
+        }
+
+        activateApplication(with: selectedApplicationID)
+        try? await Task.sleep(for: .milliseconds(300))
+        click(at: CGPoint(x: largestFrame.midX, y: largestFrame.midY))
+        try? await Task.sleep(for: .milliseconds(700))
+        loadFocusedElement(expectedProcessIdentifier: selectedApplicationID)
+    }
+
+    func wakeSelectedNodeAndLoadFocusedElement() async {
+        refreshPermissions()
+        guard accessibilityTrusted else {
+            roots = []
+            selectedNode = nil
+            statusMessage = "Accessibility permission is required before A11YInteractor can wake and inspect the selected node."
+            return
+        }
+        guard let selectedApplicationID else {
+            statusMessage = "No running app is selected."
+            return
+        }
+        guard let selectedNode else {
+            statusMessage = "No accessibility node is selected."
+            return
+        }
+        guard let frame = frame(of: selectedNode.element) else {
+            statusMessage = "The selected node does not expose a usable screen frame to wake."
+            return
+        }
+
+        activateApplication(with: selectedApplicationID)
+        try? await Task.sleep(for: .milliseconds(300))
+        click(at: CGPoint(x: frame.midX, y: frame.midY))
+        try? await Task.sleep(for: .milliseconds(700))
+        loadFocusedElement(expectedProcessIdentifier: selectedApplicationID)
+    }
+
     func select(_ node: AccessibilityNode) {
         selectedNode = node
         refreshSelectionDetails()
@@ -194,13 +368,7 @@ final class AccessibilityBrowserModel {
             return
         }
         let point = CGPoint(x: frame.midX, y: frame.midY)
-        guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
-              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else {
-            statusMessage = "Could not create mouse click events."
-            return
-        }
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
+        click(at: point)
         statusMessage = "Clicked selected node at x \(Int(point.x)), y \(Int(point.y))."
     }
 
@@ -249,6 +417,58 @@ final class AccessibilityBrowserModel {
         for element in elements where !children.contains(where: { CFEqual($0, element) }) {
             children.append(element)
         }
+    }
+
+    private func probePoints(in frame: CGRect) -> [CGPoint] {
+        guard frame.width > 0, frame.height > 0 else { return [] }
+
+        let insetFrame = frame.insetBy(dx: min(8, frame.width / 4), dy: min(8, frame.height / 4))
+        let usableFrame = insetFrame.isNull || insetFrame.isEmpty ? frame : insetFrame
+        let columnCount = max(1, probeColumns)
+        let rowCount = max(1, probeRows)
+
+        var points: [CGPoint] = [
+            CGPoint(x: usableFrame.midX, y: usableFrame.midY)
+        ]
+
+        for row in 0..<rowCount {
+            let yRatio = rowCount == 1 ? 0.5 : CGFloat(row) / CGFloat(rowCount - 1)
+            for column in 0..<columnCount {
+                let xRatio = columnCount == 1 ? 0.5 : CGFloat(column) / CGFloat(columnCount - 1)
+                points.append(
+                    CGPoint(
+                        x: usableFrame.minX + usableFrame.width * xRatio,
+                        y: usableFrame.minY + usableFrame.height * yRatio
+                    )
+                )
+            }
+        }
+
+        return points
+    }
+
+    private func click(at point: CGPoint) {
+        guard let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else {
+            return
+        }
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+    }
+
+    private func activateApplication(with processIdentifier: pid_t) {
+        guard let application = NSRunningApplication(processIdentifier: processIdentifier) else { return }
+        application.activate(options: [.activateAllWindows])
+    }
+
+    private func applicationName(for processIdentifier: pid_t) -> String {
+        if let knownApplication = applications.first(where: { $0.processIdentifier == processIdentifier }) {
+            return knownApplication.name
+        }
+        if let runningApplication = NSRunningApplication(processIdentifier: processIdentifier) {
+            return runningApplication.localizedName ?? runningApplication.bundleIdentifier ?? "process \(processIdentifier)"
+        }
+        return "process \(processIdentifier)"
     }
 
     private func copyProperties(from element: AXUIElement) -> [AccessibilityProperty] {

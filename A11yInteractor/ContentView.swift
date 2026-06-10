@@ -105,6 +105,41 @@ struct ContentView: View {
                 .keyboardShortcut("r", modifiers: [.command])
                 .disabled(model.selectedApplicationID == nil)
             }
+
+            Button {
+                model.probeSelectedApplicationWindows()
+                resetTreeFocus()
+            } label: {
+                Label("Probe App Windows", systemImage: "scope")
+            }
+            .disabled(model.selectedApplicationID == nil)
+
+            Button {
+                model.probeFocusedElement()
+                resetTreeFocus()
+            } label: {
+                Label("Probe Focused Element", systemImage: "smallcircle.filled.circle")
+            }
+
+            Button {
+                Task {
+                    await model.wakeAndProbeSelectedApplicationWindows()
+                    resetTreeFocus()
+                }
+            } label: {
+                Label("Wake and Probe App", systemImage: "cursorarrow.click")
+            }
+            .disabled(model.selectedApplicationID == nil)
+
+            Button {
+                Task {
+                    await model.wakeAndLoadFocusedElementFromSelectedApplication()
+                    resetTreeFocus()
+                }
+            } label: {
+                Label("Wake and Load Focused Content", systemImage: "target")
+            }
+            .disabled(model.selectedApplicationID == nil)
         }
     }
 
@@ -374,6 +409,16 @@ struct ContentView: View {
                 model.clickSelectedNodeCenter()
             } label: {
                 Label("Click Center", systemImage: "cursorarrow.click")
+            }
+            .disabled(model.selectedNode == nil)
+
+            Button {
+                Task {
+                    await model.wakeSelectedNodeAndLoadFocusedElement()
+                    resetTreeFocus()
+                }
+            } label: {
+                Label("Wake Selected", systemImage: "target")
             }
             .disabled(model.selectedNode == nil)
 

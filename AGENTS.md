@@ -32,6 +32,7 @@ Future directions mentioned by the user include AI/OCR assistance for inaccessib
   - Enumerates running apps.
   - Requests/checks Accessibility and Screen Recording permissions.
   - Builds `AccessibilityNode` trees from `AXUIElement`.
+  - Probes focused and hit-tested AX elements for apps whose normal tree is incomplete.
   - Reads properties/actions from selected nodes.
   - Performs AX actions, focus, and mouse click center.
 
@@ -75,6 +76,49 @@ Current child-like attributes checked:
 The model deduplicates elements that appear through multiple attributes.
 
 If performance becomes a problem with large web areas, the next architectural step should be lazy child loading on expand, rather than lowering coverage.
+
+## Focus and Hit-Test Probing
+
+Some apps with embedded web/plugin content do not expose their useful UI through a normal app-root tree load at first. Positive Grid BIAS X was the example app that motivated these workarounds, but the workflows should remain general. Symptoms observed in this class of app:
+
+- VoiceOver initially sees only the window or a shallow group.
+- A large AX group/window may cover the plugin UI but expose no meaningful children.
+- Clicking inside the app can cause VoiceOver and A11YInteractor to see useful web content.
+- Restarting VoiceOver can sometimes change what the app exposes, which suggests lazy accessibility initialization inside the target app or embedded web/plugin runtime.
+
+A11YInteractor now has diagnostic and recovery workflows for this:
+
+- **Probe App Windows**
+  - Samples points across the selected app's exposed window frames.
+  - Uses `AXUIElementCopyElementAtPosition` to collect hit-tested elements.
+  - Deduplicates returned elements and loads them into the same tree/detail UI.
+  - This is useful for checking whether positional AX hit-testing can reach deeper content than the normal parent-child tree.
+
+- **Probe Focused Element**
+  - Reads `AXFocusedUIElement` from the system-wide AX element.
+  - Loads that focused element as the tree root.
+  - This is useful after manually clicking or tabbing into a problematic target app.
+
+- **Wake and Probe App**
+  - Clicks the center of the selected app's largest exposed window.
+  - Waits briefly, then performs the window hit-test probe.
+  - This is a diagnostic path for apps that expose more after receiving a mouse click.
+
+- **Wake and Load Focused Content**
+  - Activates the selected app, clicks the center of its largest exposed window, waits briefly, then reads the system focused AX element.
+  - This turned the successful manual standalone wake/focus sequence into a one-button workflow.
+  - Prefer this when the regular tree only exposes the outer window/group but clicking into the app makes VoiceOver see content.
+
+- **Wake Selected**
+  - Clicks the center of the currently selected AX node, waits briefly, then reads the system focused AX element.
+  - This is the Logic/plugin-host workflow: load Logic's tree, select the known plugin window or large plugin container, then wake that selected area.
+
+Important process behavior:
+
+- In standalone plugin/web apps, the focused element usually belongs to the selected app process.
+- In Logic plugin mode, the useful focused element may belong to a plugin/helper process rather than Logic's PID.
+- Do not reject focused content solely because its PID differs from the selected app. The current behavior intentionally loads the focused element anyway and reports that the content came from the actual focused process.
+- This PID fallback is required for plugin-host scenarios where the user selects Logic but the accessible plugin content is owned by another process.
 
 ## Tree Navigation
 
@@ -144,11 +188,16 @@ Actions currently supported:
   - Sets `AXFocused` to true.
 - Click Center:
   - Uses `AXPosition` and `AXSize` to synthesize a left mouse click at the node center.
+- Wake Selected:
+  - Activates the selected app, clicks the selected node's screen center, then loads the system focused AX element.
+  - Intended for selected plugin windows/groups and other embedded surfaces that only expose content after focus/click wake-up.
 
 ## Implementation Cautions
 
 - The app intentionally uses ApplicationServices AX APIs directly.
 - Do not assume `AXChildren` is the only child source.
+- Do not assume the useful focused element belongs to the originally selected app's PID. Logic/plugin-host workflows can legitimately focus content from another process.
+- Do not remove the focus-based probing workflows unless replacing them with an equivalent or better path for apps that lazily initialize accessibility after click/focus.
 - Do not reintroduce `OutlineGroup` unless keyboard and VoiceOver behavior remain at least as good as the current custom flattened tree.
 - Be careful with `List` focus behavior. Making the list container focusable previously introduced an extra VoiceOver/tab stop that could be announced as empty.
 - Eager tree loading can be expensive for web areas. Prefer lazy loading if this becomes a practical issue.
@@ -168,3 +217,5 @@ Manual runtime checks that matter:
 - Move focus away and back with Tab; arrow navigation should still work.
 - Move VoiceOver focus away and back; arrow navigation and selected details should stay synced.
 - Expand/collapse web-area/list-like nodes that expose children through rows or contents.
+- For standalone web/plugin-style apps: test **Wake and Load Focused Content** after a regular load exposes only the window/group.
+- For plugin-host scenarios such as Logic: select the host app, load its tree, select the known plugin window/group, then test **Wake Selected**. If the focused content belongs to a helper/plugin process, the tree should still load and the status should report the actual process.
