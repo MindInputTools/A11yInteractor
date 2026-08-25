@@ -140,6 +140,35 @@ struct ContentView: View {
                 Label("Wake and Load Focused Content", systemImage: "target")
             }
             .disabled(model.selectedApplicationID == nil)
+
+            Divider()
+
+            Text("Event Monitor")
+                .font(.headline)
+
+            HStack {
+                Button {
+                    if model.isMonitoringEvents {
+                        model.stopMonitoringEvents()
+                    } else {
+                        model.startMonitoringSelectedApplicationEvents()
+                    }
+                } label: {
+                    Label(model.isMonitoringEvents ? "Stop" : "Start", systemImage: model.isMonitoringEvents ? "stop.circle" : "record.circle")
+                }
+                .disabled(model.selectedApplicationID == nil)
+
+                Button {
+                    model.clearEventLog()
+                } label: {
+                    Label("Clear", systemImage: "trash")
+                }
+                .disabled(model.eventLog.isEmpty)
+            }
+
+            Text(model.isMonitoringEvents ? "Monitoring selected app events" : "Not monitoring events")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -359,6 +388,68 @@ struct ContentView: View {
             Divider()
 
             List {
+                if !model.interpretation.isEmpty {
+                    Section("Screen Reader Interpretation") {
+                        ForEach(model.interpretation) { property in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(property.name)
+                                    .font(.headline)
+                                Text(property.value)
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+                }
+
+                if !model.geometryInspection.isEmpty {
+                    Section("Geometry Inspection") {
+                        ForEach(model.geometryInspection) { property in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(property.name)
+                                    .font(.headline)
+                                Text(property.value)
+                                    .font(.body.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+                }
+
+                if !model.visibilityInspection.isEmpty {
+                    Section("Visibility Inspection") {
+                        ForEach(model.visibilityInspection) { property in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(property.name)
+                                    .font(.headline)
+                                Text(property.value)
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+                }
+
+                if !model.textInspection.isEmpty {
+                    Section("Text Inspection") {
+                        ForEach(model.textInspection) { property in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(property.name)
+                                    .font(.headline)
+                                Text(property.value)
+                                    .font(property.name == "AXValue" ? .body : .body.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+                }
+
                 Section("Actions") {
                     if model.actions.isEmpty {
                         Text("No accessibility actions exposed")
@@ -367,6 +458,37 @@ struct ContentView: View {
                         ForEach(model.actions) { action in
                             Text(action.name)
                                 .textSelection(.enabled)
+                        }
+                    }
+                }
+
+                Section("Event Log") {
+                    if model.eventLog.isEmpty {
+                        Text(model.isMonitoringEvents ? "No events received yet" : "Start monitoring to record focus, selection, row, value, and window events.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(model.eventLog) { entry in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(entry.notification)
+                                        .font(.headline)
+                                    Spacer()
+                                    Text(entry.timeDescription)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(entry.elementSummary)
+                                    .font(.body.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                if let processIdentifier = entry.processIdentifier {
+                                    Text("pid \(processIdentifier)")
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            .padding(.vertical, 3)
                         }
                     }
                 }
@@ -428,6 +550,13 @@ struct ContentView: View {
                 model.refreshSelectionDetails()
             } label: {
                 Label("Refresh Node", systemImage: "arrow.clockwise")
+            }
+            .disabled(model.selectedNode == nil)
+
+            Button {
+                model.copySelectedNodeDiagnosticsToClipboard()
+            } label: {
+                Label("Copy Diagnostics", systemImage: "doc.on.doc")
             }
             .disabled(model.selectedNode == nil)
         }

@@ -1,0 +1,31 @@
+# macOS
+.DS_Store
+
+# Xcode user-specific state
+*.xcuserstate
+xcuserdata/
+*.xcuserdatad/
+
+# Xcode build products and indexes
+DerivedData/
+build/
+Build/
+Index.noindex/
+*.moved-aside
+
+# Swift Package Manager local/editor state
+.build/
+.swiftpm/
+Package.resolved
+
+# Playgrounds
+timeline.xctimeline
+playground.xcworkspace/
+
+# App archives and symbol bundles
+*.xcarchive
+*.dSYM
+
+# Local environment files
+.env
+.env.*
